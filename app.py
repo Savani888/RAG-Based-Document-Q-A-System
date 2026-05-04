@@ -38,6 +38,36 @@ def configure_page() -> None:
         page_icon="📄",
         layout="wide",
     )
+    st.markdown(
+        """
+        <style>
+        .block-container {
+            max-width: 980px;
+            padding-top: 2rem;
+            padding-bottom: 5rem;
+        }
+        [data-testid="stSidebar"] .block-container {
+            padding-top: 1.5rem;
+        }
+        h1 {
+            font-size: 2rem;
+            font-weight: 700;
+            letter-spacing: 0;
+            margin-bottom: 0.25rem;
+        }
+        div[data-testid="stMetric"] {
+            background: transparent;
+            border: 1px solid rgba(49, 51, 63, 0.15);
+            border-radius: 8px;
+            padding: 0.75rem 0.9rem;
+        }
+        div[data-testid="stAlert"] {
+            border-radius: 8px;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def has_api_key() -> bool:
@@ -210,14 +240,25 @@ def initialize_state() -> None:
 
 def render_sidebar() -> None:
     with st.sidebar:
-        st.header("Knowledge Base")
+        st.header("Documents")
+
+        if not has_api_key():
+            st.warning("Missing GOOGLE_API_KEY in .env")
+
         uploaded_files = st.file_uploader(
             "Upload documents",
             type=["pdf", "txt", "docx"],
             accept_multiple_files=True,
+            label_visibility="collapsed",
         )
 
-        if st.button("Build Knowledge Base", type="primary", use_container_width=True):
+        can_build = bool(uploaded_files) and has_api_key()
+        if st.button(
+            "Build index",
+            type="primary",
+            use_container_width=True,
+            disabled=not can_build,
+        ):
             if not has_api_key():
                 st.error("Add GOOGLE_API_KEY to your .env file before building the index.")
                 return
@@ -226,18 +267,15 @@ def render_sidebar() -> None:
                 st.warning("Upload at least one document first.")
                 return
 
-            with st.status("Processing documents...", expanded=True) as status:
-                st.write("Loading files")
+            with st.status("Building index...", expanded=False) as status:
                 documents = load_uploaded_documents(uploaded_files)
 
                 if not documents:
                     status.update(label="No readable documents found.", state="error")
                     return
 
-                st.write("Splitting into chunks")
                 chunks = split_documents(documents)
 
-                st.write("Creating FAISS vector index")
                 vector_store = build_vector_store(chunks)
 
                 st.session_state.vector_store = vector_store
@@ -248,7 +286,11 @@ def render_sidebar() -> None:
 
                 status.update(label="Knowledge base ready.", state="complete")
 
-        if st.button("Load Saved Index", use_container_width=True):
+        if st.button(
+            "Load saved index",
+            use_container_width=True,
+            disabled=not has_api_key(),
+        ):
             if not has_api_key():
                 st.error("Add GOOGLE_API_KEY to your .env file before loading the index.")
                 return
@@ -262,17 +304,15 @@ def render_sidebar() -> None:
             st.session_state.qa_chain = create_chain(vector_store)
             st.success("Saved index loaded.")
 
+        st.caption("PDF, TXT, and DOCX supported.")
+
         if st.session_state.vector_store is not None:
             st.divider()
-            st.metric("Chunks indexed", st.session_state.chunk_count or "Saved")
+            st.metric("Indexed chunks", st.session_state.chunk_count or "Saved")
 
 
 def render_chat() -> None:
     st.title("Document Q&A")
-    st.caption("Ask questions grounded in your uploaded document corpus.")
-
-    if not has_api_key():
-        st.info("Add your Gemini API key to `.env` as `GOOGLE_API_KEY` to begin.")
 
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
@@ -291,7 +331,7 @@ def render_chat() -> None:
         st.markdown(query)
 
     if st.session_state.qa_chain is None:
-        answer = "Build or load a knowledge base before asking questions."
+        answer = "Build or load an index first."
         st.session_state.messages.append({"role": "assistant", "content": answer})
         with st.chat_message("assistant"):
             st.markdown(answer)
@@ -330,7 +370,7 @@ def render_sources(sources) -> None:
         page_label = f", page {page + 1}" if isinstance(page, int) else ""
         snippet = document.page_content.strip().replace("\n", " ")
         st.markdown(f"**{index}. {source}{page_label}**")
-        st.write(snippet[:700] + ("..." if len(snippet) > 700 else ""))
+        st.caption(snippet[:500] + ("..." if len(snippet) > 500 else ""))
 
 
 def main() -> None:
